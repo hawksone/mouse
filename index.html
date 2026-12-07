@@ -1,0 +1,643 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Мышь и сыр</title>
+
+  <!-- Тег для подключения скрипта Telegram Mini Apps (требуется настройка)
+  <script src="https://telegram.org"></script>
+  --> 
+
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      overscroll-behavior: none;
+      touch-action: manipulation;
+    }
+    body {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      min-height: 100dvh;
+      padding: 16px 16px calc(28px + env(safe-area-inset-bottom)) 16px;
+      background: #f4f4f9;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .game-wrapper {
+      width: 100%;
+      max-width: 960px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+    }
+    canvas {
+      width: 100%;
+      height: auto;
+      max-height: 68vh;
+      background: linear-gradient(180deg, #4fc3f7 0%, #81d4fa 50%, #e1f5fe 85%);
+      border: 2px solid #b3e5fc;
+      border-radius: 20px;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.08);
+      touch-action: manipulation;
+    }
+    p {
+      color: #8e8e93;
+      margin-top: 14px;
+      font-size: 15px;
+      text-align: center;
+    }
+    .controls-bar {
+      display: flex;
+      gap: 10px;
+      margin-top: 22px;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    .back-btn {
+      padding: 14px 24px;
+      background: #2481cc;
+      color: #ffffff;
+      text-decoration: none;
+      border-radius: 14px;
+      font-size: 16px;
+      font-weight: 600;
+    }
+    .fs-btn {
+      padding: 14px 22px;
+      background: #ff9800;
+      color: #ffffff;
+      border: none;
+      border-radius: 14px;
+      font-size: 16px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    body.is-fullscreen {
+      padding: 0;
+      margin: 0;
+      overflow: hidden;
+      background: #4fc3f7;
+    }
+    body.is-fullscreen .game-wrapper {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      max-width: none;
+      padding: 0;
+      margin: 0;
+      z-index: 900;
+    }
+    body.is-fullscreen canvas {
+      width: 100%;
+      height: 100%;
+      max-height: none;
+      border: none;
+      border-radius: 0;
+      box-shadow: none;
+      display: block;
+    }
+    body.is-fullscreen p {
+      display: none;
+    }
+    body.is-fullscreen .controls-bar {
+      position: fixed;
+      top: 10px;
+      right: 12px;
+      margin: 0;
+      z-index: 1000;
+    }
+    body.is-fullscreen .back-btn,
+    body.is-fullscreen .fs-btn {
+      padding: 8px 14px;
+      font-size: 13px;
+      opacity: 0.88;
+    }
+
+    @media (orientation: portrait) {
+      body.is-fullscreen .game-wrapper {
+        top: 50%;
+        left: 50%;
+        width: 100vh;
+        width: 100dvh;
+        height: 100vw;
+        transform: translate(-50%, -50%) rotate(90deg);
+      }
+      body.is-fullscreen .controls-bar {
+        top: auto;
+        bottom: 12px;
+        right: 12px;
+        transform: rotate(90deg);
+        transform-origin: bottom right;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="game-wrapper">
+    <canvas id="game" width="900" height="420"></canvas>
+    <p>Нажмите <b>Пробел</b> или <b>тапните по экрану</b>, чтобы мышь перепрыгнула сыр</p>
+  </div>
+  <div class="controls-bar">
+    <button class="fs-btn" id="fs-btn" onclick="toggleUniversalFullscreen()">⛶ На весь экран</button>
+  </div>
+  <script>
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+
+    let tg = null;
+    document.addEventListener('DOMContentLoaded', function () {
+      if (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) {
+        tg = window.Telegram.WebApp;
+        tg.ready();
+        tg.expand();
+      }
+    });
+
+    let score = 0;
+    let bestScore = 0;
+    let gameOver = false;
+    let speed = 4;
+    let frame = 0;
+    let lastTime = 0;
+
+    let groundY = 350;
+
+    const mouse = {
+      x: 195,
+      y: groundY - 64,
+      w: 72,
+      h: 64,
+      vy: 0,
+      gravity: 0.72,
+      jump: -19,
+      grounded: true
+    };
+
+    const burrowX = 75;
+
+    // Облака
+    let clouds = new Array();
+    clouds.push({ x: 240, y: 98, scale: 1.45, speed: 0.45 });
+    clouds.push({ x: 560, y: 132, scale: 1.25, speed: 0.32 });
+    clouds.push({ x: 860, y: 92, scale: 1.6, speed: 0.55 });
+
+    // Стайка птичек повыше
+    let birds = new Array();
+    birds.push({ x: 420, y: 92, speed: 1.35, wingOffset: 0, size: 11 });
+    birds.push({ x: 455, y: 80, speed: 1.35, wingOffset: 1.2, size: 9 });
+    birds.push({ x: 482, y: 102, speed: 1.35, wingOffset: 2.4, size: 10 });
+    birds.push({ x: 890, y: 125, speed: 1.65, wingOffset: 0.7, size: 12 });
+
+    let cheeses = new Array();
+    let groupCount = 1;
+
+    function updateCanvasResolution() {
+      const oldGroundY = groundY;
+      if (document.body.classList.contains('is-fullscreen')) {
+        const longSide = Math.max(window.innerWidth, window.innerHeight);
+        const shortSide = Math.min(window.innerWidth, window.innerHeight);
+        const ratio = longSide / shortSide;
+        canvas.width = 1020;
+        canvas.height = Math.round(1020 / ratio);
+      } else {
+        canvas.width = 900;
+        canvas.height = 420;
+      }
+      groundY = canvas.height - 70;
+      const diffY = groundY - oldGroundY;
+      mouse.y += diffY;
+      for (let i = 0; i < cheeses.length; i++) {
+        cheeses.at(i).y = groundY - 54;
+      }
+    }
+
+    window.addEventListener('resize', updateCanvasResolution);
+
+    async function toggleUniversalFullscreen() {
+      const btn = document.getElementById('fs-btn');
+      const isFull = document.body.classList.toggle('is-fullscreen');
+
+      if (isFull) {
+        btn.innerText = '✕ Свернуть';
+        if (tg) {
+          tg.expand();
+          if (typeof tg.requestFullscreen === 'function') {
+            try { tg.requestFullscreen(); } catch (e) {}
+          }
+        } else {
+          const docEl = document.documentElement;
+          try {
+            if (docEl.requestFullscreen) await docEl.requestFullscreen();
+            else if (docEl.webkitRequestFullscreen) docEl.webkitRequestFullscreen();
+          } catch (e) {}
+        }
+      } else {
+        btn.innerText = '⛶ На весь экран';
+        if (tg && typeof tg.exitFullscreen === 'function') {
+          try { tg.exitFullscreen(); } catch (e) {}
+        }
+        try {
+          if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen();
+          else if (document.webkitFullscreenElement && document.webkitExitFullscreen) document.webkitExitFullscreen();
+        } catch (e) {}
+      }
+
+      setTimeout(updateCanvasResolution, 60);
+    }
+
+    function getNextSpacing() {
+      if (groupCount === 1 && Math.random() < 0.40) {
+        groupCount = 2;
+        return 42;
+      }
+      if (groupCount === 2 && Math.random() < 0.25) {
+        groupCount = 3;
+        return 42;
+      }
+      groupCount = 1;
+      const minGap = 280 + speed * 22;
+      const randomExtra = Math.floor(Math.random() * 290);
+      return minGap + randomExtra;
+    }
+
+    function initCheeses() {
+      cheeses = new Array();
+      groupCount = 1;
+      let startX = canvas.width + 60;
+      for (let i = 0; i < 6; i++) {
+        cheeses.push({
+          x: startX,
+          y: groundY - 54,
+          w: 58,
+          h: 54,
+          passed: false
+        });
+        startX += getNextSpacing();
+      }
+    }
+
+    initCheeses();
+
+    let grassTufts = new Array();
+    for (let k = 0; k < 36; k++) {
+      grassTufts.push(k * 40);
+    }
+
+    function jump() {
+      if (gameOver) {
+        score = 0;
+        speed = 4;
+        initCheeses();
+        mouse.y = groundY - mouse.h;
+        mouse.vy = 0;
+        mouse.grounded = true;
+        gameOver = false;
+        lastTime = 0;
+        requestAnimationFrame(loop);
+        return;
+      }
+      if (mouse.grounded) {
+        mouse.vy = mouse.jump;
+        mouse.grounded = false;
+      }
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.code === 'Space') {
+        e.preventDefault();
+        jump();
+      }
+    });
+    canvas.addEventListener('touchstart', (e) => { e.preventDefault(); jump(); }, { passive: false });
+    canvas.addEventListener('mousedown', jump);
+    function drawSunCloudsAndBirds(dt) {
+      // Солнышко повыше (sunY = 96)
+      const sunX = canvas.width - 105;
+      const sunY = 96;
+
+      ctx.save();
+      ctx.fillStyle = 'rgba(255, 235, 59, 0.30)';
+      ctx.beginPath();
+      ctx.arc(sunX, sunY, 76, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = '#ffd54f';
+      ctx.lineWidth = 5;
+      ctx.lineCap = 'round';
+      for (let r = 0; r < 14; r++) {
+        const angle = (r * Math.PI) / 7 + frame * 0.005;
+        ctx.beginPath();
+        ctx.moveTo(sunX + Math.cos(angle) * 58, sunY + Math.sin(angle) * 58);
+        ctx.lineTo(sunX + Math.cos(angle) * 82, sunY + Math.sin(angle) * 82);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = '#ffeb3b';
+      ctx.beginPath();
+      ctx.arc(sunX, sunY, 48, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      for (let i = 0; i < clouds.length; i++) {
+        const c = clouds.at(i);
+        c.x -= c.speed * dt;
+        if (c.x < -190) {
+          c.x = canvas.width + 160;
+        }
+
+        ctx.save();
+        ctx.translate(c.x, c.y);
+        ctx.scale(c.scale, c.scale);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+
+        ctx.beginPath();
+        ctx.arc(0, 0, 28, 0, Math.PI * 2);
+        ctx.arc(28, -12, 35, 0, Math.PI * 2);
+        ctx.arc(62, -5, 30, 0, Math.PI * 2);
+        ctx.arc(88, 6, 22, 0, Math.PI * 2);
+        ctx.arc(-24, 6, 22, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      ctx.strokeStyle = '#37474f';
+      ctx.lineWidth = 2.6;
+      ctx.lineCap = 'round';
+      for (let b = 0; b < birds.length; b++) {
+        const bird = birds.at(b);
+        bird.x -= bird.speed * dt;
+        if (bird.x < -40) {
+          bird.x = canvas.width + 60 + Math.random() * 180;
+          bird.y = 60 + Math.random() * 85;
+        }
+
+        const flap = Math.sin(frame * 0.22 + bird.wingOffset) * 6;
+        const s = bird.size;
+
+        ctx.beginPath();
+        ctx.moveTo(bird.x - s, bird.y - flap);
+        ctx.quadraticCurveTo(bird.x - s * 0.45, bird.y - s * 0.65 - flap * 0.5, bird.x, bird.y);
+        ctx.quadraticCurveTo(bird.x + s * 0.45, bird.y - s * 0.65 - flap * 0.5, bird.x + s, bird.y - flap);
+        ctx.stroke();
+      }
+    }
+
+    function drawBurrow() {
+      ctx.save();
+      ctx.fillStyle = '#6d4c41';
+      ctx.fillRect(burrowX - 4, groundY - 104, 8, 42);
+
+      ctx.fillStyle = '#ffe082';
+      ctx.strokeStyle = '#8d6e63';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(burrowX - 58, groundY - 122, 116, 28, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#3e2723';
+      ctx.font = 'bold 14px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('ДОМ ПИКА', burrowX, groundY - 108);
+
+      ctx.fillStyle = '#8d6e63';
+      ctx.beginPath();
+      ctx.arc(burrowX, groundY, 68, Math.PI, 0, false);
+      ctx.fill();
+
+      ctx.strokeStyle = '#4caf50';
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.arc(burrowX, groundY, 68, Math.PI + 0.15, -0.15, false);
+      ctx.stroke();
+
+      ctx.fillStyle = '#2c1e16';
+      ctx.beginPath();
+      ctx.arc(burrowX + 6, groundY, 36, Math.PI, 0, false);
+      ctx.fill();
+
+      ctx.strokeStyle = '#5d4037';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(burrowX + 6, groundY, 36, Math.PI, 0, false);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawMouse() {
+      const runBob = mouse.grounded ? Math.sin(frame * 0.35) * 3 : 0;
+      const tilt = mouse.grounded ? Math.sin(frame * 0.35) * 0.04 : -0.18;
+      const tailWag = Math.sin(frame * 0.42) * 14;
+      const legSwing = mouse.grounded ? Math.sin(frame * 0.45) * 10 : 8;
+
+      ctx.save();
+      ctx.translate(mouse.x + mouse.w / 2, mouse.y + mouse.h / 2 + runBob);
+      ctx.rotate(tilt);
+
+      ctx.strokeStyle = '#f48fb1';
+      ctx.lineWidth = 4.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-26, 8);
+      ctx.quadraticCurveTo(-50, 2 - tailWag, -64, -10 + tailWag * 0.8);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#e57373';
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-14, 14);
+      ctx.lineTo(-18 - legSwing, 28);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(14, 14);
+      ctx.lineTo(18 + legSwing, 28);
+      ctx.stroke();
+
+      ctx.fillStyle = '#90a4ae';
+      ctx.beginPath();
+      ctx.ellipse(-2, 6, 28, 17, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#78909c';
+      ctx.beginPath();
+      ctx.arc(8, -12, 10, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#90a4ae';
+      ctx.beginPath();
+      ctx.arc(4, -10, 11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#f8bbd0';
+      ctx.beginPath();
+      ctx.arc(4, -10, 6, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#1c1c1e';
+      ctx.beginPath();
+      ctx.arc(17, 1, 3, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#f06292';
+      ctx.beginPath();
+      ctx.arc(28, 6, 3.8, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = '#f48fb1';
+      ctx.lineWidth = 4.5;
+      ctx.beginPath();
+      ctx.moveTo(-10, 15);
+      ctx.lineTo(-10 + legSwing, 29);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(12, 15);
+      ctx.lineTo(12 - legSwing, 29);
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    function drawSingleCheese(item) {
+      ctx.save();
+      ctx.font = '58px serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('🧀', item.x + item.w / 2, item.y + item.h / 2);
+      ctx.restore();
+    }
+
+    function drawGroundAndGrass(dt) {
+      ctx.fillStyle = '#d7ccc8';
+      ctx.fillRect(0, groundY + 6, canvas.width, canvas.height - groundY);
+
+      ctx.fillStyle = '#4caf50';
+      ctx.fillRect(0, groundY - 2, canvas.width, 10);
+
+      ctx.fillStyle = '#388e3c';
+      ctx.fillRect(0, groundY + 6, canvas.width, 3);
+
+      ctx.strokeStyle = '#43a047';
+      ctx.lineWidth = 2.5;
+      ctx.lineCap = 'round';
+
+      for (let i = 0; i < grassTufts.length; i++) {
+        let gx = grassTufts.at(i) - speed * dt;
+        if (gx < -20) gx = canvas.width + 20;
+        grassTufts.splice(i, 1, gx);
+
+        ctx.beginPath();
+        ctx.moveTo(gx, groundY);
+        ctx.lineTo(gx - 5, groundY - 12);
+        ctx.moveTo(gx + 4, groundY);
+        ctx.lineTo(gx + 4, groundY - 15);
+        ctx.moveTo(gx + 8, groundY);
+        ctx.lineTo(gx + 13, groundY - 11);
+        ctx.stroke();
+      }
+    }
+
+    function loop(timestamp) {
+      if (!lastTime) lastTime = timestamp;
+      const dt = Math.min((timestamp - lastTime) / 16.67, 2.5);
+      lastTime = timestamp;
+
+      if (gameOver) {
+        if (score > bestScore) bestScore = score;
+        ctx.fillStyle = 'rgba(28, 28, 30, 0.72)';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 34px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(`Игра окончена! Счёт: ${score}`, canvas.width / 2, canvas.height / 2 - 20);
+        ctx.font = '22px sans-serif';
+        ctx.fillText(`Рекорд: ${bestScore} • Нажмите экран или Пробел для рестарта`, canvas.width / 2, canvas.height / 2 + 30);
+        ctx.textAlign = 'left';
+        lastTime = 0;
+        return;
+      }
+
+      frame += dt;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      drawSunCloudsAndBirds(dt);
+      drawBurrow();
+      drawGroundAndGrass(dt);
+
+      mouse.y += mouse.vy * dt;
+      if (mouse.y < groundY - mouse.h) {
+        mouse.vy += mouse.gravity * dt;
+      } else {
+        mouse.y = groundY - mouse.h;
+        mouse.vy = 0;
+        mouse.grounded = true;
+      }
+
+      let maxRightX = canvas.width;
+      for (let j = 0; j < cheeses.length; j++) {
+        const c = cheeses.at(j);
+        if (c.x > maxRightX) {
+          maxRightX = c.x;
+        }
+      }
+
+      for (let i = 0; i < cheeses.length; i++) {
+        const item = cheeses.at(i);
+        item.x -= speed * dt;
+
+        if (!item.passed && item.x + item.w < mouse.x) {
+          item.passed = true;
+          score++;
+          speed += 0.05;
+        }
+
+        if (item.x + item.w < -20) {
+          const newX = maxRightX + getNextSpacing();
+          item.x = newX;
+          item.passed = false;
+          maxRightX = newX;
+        }
+
+        if (
+          mouse.x + 15 < item.x + item.w - 13 &&
+          mouse.x + mouse.w - 15 > item.x + 13 &&
+          mouse.y + 12 < item.y + item.h - 10 &&
+          mouse.y + mouse.h - 10 > item.y + 10
+        ) {
+          gameOver = true;
+        }
+
+        drawSingleCheese(item);
+      }
+
+      drawMouse();
+
+      ctx.fillStyle = '#0d47a1';
+      ctx.font = 'bold 26px sans-serif';
+      ctx.fillText('Счёт: ' + score, 28, 46);
+      if (bestScore > 0) {
+        ctx.fillStyle = '#1565c0';
+        ctx.fillText('Рекорд: ' + bestScore, 180, 46);
+      }
+
+      requestAnimationFrame(loop);
+    }
+
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
