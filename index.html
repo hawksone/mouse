@@ -26,6 +26,7 @@
     }
     p { color: #8e8e93; margin-top: 14px; font-size: 15px; text-align: center; }
     .controls-bar { display: flex; gap: 10px; margin-top: 22px; margin-bottom: 12px; flex-wrap: wrap; justify-content: center; }
+    .back-btn { padding: 14px 24px; background: #2481cc; color: #fff; text-decoration: none; border-radius: 14px; font-size: 16px; font-weight: 600; cursor: pointer; border: none; }
     .fs-btn { padding: 14px 22px; background: #ff9800; color: #fff; border: none; border-radius: 14px; font-size: 16px; font-weight: 600; cursor: pointer; }
 
     body.is-fullscreen { padding: 0; margin: 0; overflow: hidden; background: #4fc3f7; }
@@ -33,7 +34,8 @@
     body.is-fullscreen canvas { width: 100%; height: 100%; max-height: none; border: none; border-radius: 0; box-shadow: none; display: block; }
     body.is-fullscreen p { display: none; }
     body.is-fullscreen .controls-bar { position: fixed; top: 10px; right: 12px; margin: 0; z-index: 1000; }
-    
+    body.is-fullscreen .back-btn, body.is-fullscreen .fs-btn { padding: 8px 14px; font-size: 13px; opacity: 0.88; }
+
     @media (orientation: portrait) {
       body.is-fullscreen .game-wrapper { top: 50%; left: 50%; width: 100vh; width: 100dvh; height: 100vw; transform: translate(-50%, -50%) rotate(90deg); }
       body.is-fullscreen .controls-bar { top: auto; bottom: 12px; right: 12px; transform: rotate(90deg); transform-origin: bottom right; }
@@ -46,7 +48,8 @@
     <p>Нажмите <b>Пробел</b> или <b>тапните по экрану</b>, чтобы мышь перепрыгнула сыр</p>
   </div>
   <div class="controls-bar">
-  <button class="fs-btn" id="fs-btn" onclick="toggleFullscreen()">⛶ На весь экран</button>
+    <button class="back-btn" id="back-btn" onclick="goBack()">← Назад</button>
+    <button class="fs-btn" id="fs-btn" onclick="toggleFullscreen()">⛶ На весь экран</button>
   </div>
   <script>
     const canvas = document.getElementById('game');
@@ -55,6 +58,14 @@
     // Определяем, откуда пришли
     const params = new URLSearchParams(window.location.search);
     const from = params.get('from');
+
+    function goBack() {
+      if (from === 'tg') {
+        window.close();
+      } else {
+        window.location.href = '/';
+      }
+    }
 
     let score = 0, bestScore = 0, gameOver = false, speed = 4, frame = 0, lastTime = 0;
     let groundY = 350;
@@ -126,13 +137,77 @@
     let grassTufts = [];
     for (let k = 0; k < 36; k++) grassTufts.push(k * 40);
 
+    // ==========================================
+    // --- ЗВУКОВАЯ СИСТЕМА (WEB AUDIO API) ---
+    // ==========================================
+    let audioCtx = null;
+    let isAudioReady = false;
+
+    // Инициализация аудио (вызывается при первом взаимодействии пользователя)
+    function initAudio() {
+      if (isAudioReady) return;
+      
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextClass) return; // Браузер не поддерживает Web Audio
+      
+      audioCtx = new AudioContextClass();
+      isAudioReady = true;
+      
+      // Разблокировка контекста, если он был приостановлен политикой браузера
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
+    }
+
+    // Генерация звука "Писк"
+    function playSqueak() {
+      if (!audioCtx || !isAudioReady) return;
+
+      // Создаем осциллятор (источник звука)
+      const oscillator = audioCtx.createOscillator();
+      // Создаем регулятор громкости
+      const gainNode = audioCtx.createGain();
+
+      // Параметры волны
+      oscillator.type = 'square'; // Резкий, ретро-звук
+      oscillator.frequency.setValueAtTime(1200, audioCtx.currentTime); // Высокая частота старта
+      // Плавно снижаем частоту за 0.1 секунды (эффект падения тона)
+      oscillator.frequency.exponentialRampToValueAtTime(600, audioCtx.currentTime + 0.1);
+
+      // Управление громкостью
+      gainNode.gain.setValueAtTime(0.1, audioCtx.currentTime); // Начальная громкость
+      // Затухание до почти нуля
+      gainNode.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+
+      // Соединяем узлы: Осциллятор -> Громкость -> Динамики
+      oscillator.connect(gainNode);
+      gainNode.connect(audioCtx.destination);
+
+      // Запуск и остановка
+      oscillator.start();
+      oscillator.stop(audioCtx.currentTime + 0.1); // Играем ровно 0.1 сек
+    }
+    // ==========================================
+
+
     function jump() {
+      // ВАЖНО: Инициализируем звук при каждом прыжке, 
+      // но фактически он создастся только один раз при первом клике
+      initAudio(); 
+
       if (gameOver) {
         score = 0; speed = 4; initCheeses();
         mouse.y = groundY - mouse.h; mouse.vy = 0; mouse.grounded = true;
-        gameOver = false; lastTime = 0; requestAnimationFrame(loop); return;
+        gameOver = false; lastTime = 0; requestAnimationFrame(loop); 
+        return;
       }
-      if (mouse.grounded) { mouse.vy = mouse.jump; mouse.grounded = false; }
+      if (mouse.grounded) { 
+        mouse.vy = mouse.jump; 
+        mouse.grounded = false; 
+        
+        // ВОТ ЗДЕСЬ ВЫЗЫВАЕМ ПИСК ПРИ УСПЕШНОМ ПРЫЖКЕ
+        playSqueak();
+      }
     }
 
     document.addEventListener('keydown', (e) => { if (e.code === 'Space') { e.preventDefault(); jump(); } });
